@@ -13,29 +13,46 @@ jobs = {}
 HTML = """<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Link to Direct DL</title>
-<style>body{font-family:sans-serif;background:#111;color:#eee;max-width:640px;margin:40px auto;padding:16px}
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;max-width:760px;margin:30px auto;padding:16px}
 input,button{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #444;background:#222;color:#eee;box-sizing:border-box}
-button{background:#2563eb;border:0;font-weight:bold} #out{white-space:pre-wrap;word-break:break-all;background:#1a1a1a;padding:12px;border-radius:8px}</style></head>
+button{background:#2563eb;border:0;font-weight:bold;cursor:pointer}
+.job{background:#1a1a1a;border:1px solid #333;padding:12px;border-radius:8px;margin:10px 0;word-break:break-all}
+.job .st{font-weight:bold}.job a{color:#60a5fa}
+.job button{width:auto;padding:6px 14px;margin-top:8px}
+</style></head>
 <body><h2>Link to Direct DL</h2>
-<input id=pw type=password placeholder="Password (jodi set thake)">
 <input id=url placeholder="Video page / direct link paste koro">
 <input id=name placeholder="Custom name (optional) .mp4">
 <button onclick=go()>Download + Direct Link Banao</button>
-<div id=out></div>
+<div id=jobs></div>
 <script>
+let myJobs=JSON.parse(localStorage.getItem('jobs')||'[]');
 async function go(){
- const out=document.getElementById('out'); out.textContent='Processing...';
+ const url=document.getElementById('url').value.trim();
+ if(!url) return;
  const r=await fetch('/api/job',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({url:document.getElementById('url').value,
-   name:document.getElementById('name').value,
-   password:document.getElementById('pw').value})});
- const j=await r.json(); if(!j.id){out.textContent=JSON.stringify(j);return;}
- const t=setInterval(async()=>{
-  const s=await (await fetch('/api/job/'+j.id)).json();
-  out.textContent=s.status+(s.message?'\\n'+s.message:'')+(s.direct_url?'\\n\\n'+s.direct_url:'');
-  if(s.status==='done'||s.status==='error') clearInterval(t);
- },3000);
+  body:JSON.stringify({url:url,name:document.getElementById('name').value})});
+ const j=await r.json();
+ if(j.id){myJobs.unshift(j.id);localStorage.setItem('jobs',JSON.stringify(myJobs));}
+ document.getElementById('url').value='';document.getElementById('name').value='';
+ refresh();
 }
+async function refresh(){
+ const box=document.getElementById('jobs');let html='';
+ for(const id of myJobs){
+  try{
+   const s=await (await fetch('/api/job/'+id)).json();
+   html+='<div class=job><div class=st>'+s.status+'</div>'
+    +(s.message?'<div>'+s.message+'</div>':'')
+    +(s.direct_url?'<div><a href="'+s.direct_url+'">'+s.direct_url+'</a></div>'
+      +'<button onclick="navigator.clipboard.writeText(\''+s.direct_url+'\')">Copy Link</button>':'')
+    +'</div>';
+  }catch(e){}
+ }
+ box.innerHTML=html;
+}
+refresh();setInterval(refresh,3000);
 </script></body></html>"""
 
 def safe_name(name, ext="mp4"):
@@ -83,23 +100,40 @@ def resolve_generic_page(url):
     return None
 
 
+def _is_real_media(path):
+    try:
+        if os.path.getsize(path) < 100000:
+            return False
+        with open(path, "rb") as f:
+            head = f.read(512)
+        if b"<html" in head.lower() or b"<!doctype" in head.lower():
+            return False
+        return True
+    except Exception:
+        return False
+
 def download_stream(url, out_path, referer=None):
-    if ".m3u8" in url:
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "-o", out_path, url]
-        if referer:
-            cmd += ["--add-header", f"Referer:{referer}"]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip()[-500:])
+    # Age yt-dlp + browser impersonation diye try (Cloudflare/referer check
+    # bypass-e kaj kore), fail korle direct requests.
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
+           "--impersonate", "chrome", "-o", out_path, url]
+    if referer:
+        cmd += ["--add-header", f"Referer:{referer}"]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if result.returncode == 0 and _is_real_media(out_path):
         return out_path
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
     if referer:
         headers["Referer"] = referer
     with requests.get(url, headers=headers, stream=True, timeout=60) as r:
         r.raise_for_status()
+        if "text/html" in r.headers.get("Content-Type", ""):
+            raise RuntimeError("Site video na diye HTML page dicche (block/referer check)")
         with open(out_path, "wb") as f:
             for chunk in r.iter_content(1024 * 1024):
                 f.write(chunk)
+    if not _is_real_media(out_path):
+        raise RuntimeError("Download howa file asol video na (HTML/block page)")
     return out_path
 
 def download(url, custom_name):
@@ -140,7 +174,7 @@ def upload_direct(path, name):
             r = requests.put(f"https://pixeldrain.com/api/file/{name}",
                              auth=("", PIXELDRAIN_KEY), data=f, timeout=3600)
         data = r.json()
-        if data.get("success"):
+        if data.get("id"):
             return f"https://pixeldrain.com/api/file/{data['id']}?download"
         raise RuntimeError(f"Pixeldrain upload fail: {data}")
     # Filebin: direct .mp4 link, bot diye dl hoy
@@ -172,8 +206,6 @@ def index():
 @app.route("/api/job", methods=["POST"])
 def create_job():
     data = request.get_json(force=True)
-    if PASSWORD and data.get("password") != PASSWORD:
-        return jsonify({"error": "Password vul"}), 401
     url = (data.get("url") or "").strip()
     if not url.startswith("http"):
         return jsonify({"error": "Valid link dao"}), 400
