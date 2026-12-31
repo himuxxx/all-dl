@@ -1,4 +1,4 @@
-import os, re, uuid, threading, subprocess, sys, json, time
+import os, re, uuid, threading, subprocess, sys, json, time, random, string
 from urllib.parse import urlparse, unquote
 import requests
 from flask import Flask, request, jsonify, render_template_string
@@ -10,21 +10,43 @@ PASSWORD = os.environ.get("APP_PASSWORD", "")
 PIXELDRAIN_KEY = os.environ.get("PIXELDRAIN_API_KEY", "")
 jobs = {}
 
+def set_progress(job_id, status, name="", done=0, total=0, speed=0, message=""):
+    pct = int(done * 100 / total) if total else 0
+    jobs[job_id] = {"status": status, "name": name, "percent": min(pct, 100),
+                    "done_mb": round(done/1048576, 1), "total_mb": round(total/1048576, 1),
+                    "speed_mb": round(speed/1048576, 1), "message": message}
+
 HTML = """<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Link to Direct DL</title>
 <style>
-body{font-family:sans-serif;background:#111;color:#eee;max-width:760px;margin:30px auto;padding:16px}
-input,button{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #444;background:#222;color:#eee;box-sizing:border-box}
-button{background:#2563eb;border:0;font-weight:bold;cursor:pointer}
-.job{background:#1a1a1a;border:1px solid #333;padding:12px;border-radius:8px;margin:10px 0;word-break:break-all}
-.job .st{font-weight:bold}.job a{color:#60a5fa}
-.job button{width:auto;padding:6px 14px;margin-top:8px}
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{background:#0f0f12;color:#eee;max-width:700px;margin:30px auto;padding:18px}
+.head{text-align:center;margin-bottom:18px}
+.logo{font-size:36px;font-weight:900;background:linear-gradient(90deg,#38bdf8,#2563eb,#a855f7,#ec4899);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:#9ca3af;font-size:14px;margin-top:6px}
+.line{width:90px;height:4px;border-radius:99px;margin:12px auto 0;background:linear-gradient(90deg,#38bdf8,#a855f7,#ec4899)}
+input{width:100%;padding:13px;margin:6px 0;border-radius:10px;border:1px solid #333;background:#1b1b20;color:#eee}
+.btn{width:100%;padding:14px;border:0;border-radius:10px;background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff;font-weight:700;font-size:16px;cursor:pointer}
+.job{background:#1a1a20;border:1px solid #2c2c34;border-radius:12px;padding:14px;margin-top:12px;word-break:break-all}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.name{font-weight:700}
+.badge{font-size:12px;padding:4px 10px;border-radius:99px;background:#1d4ed8;color:#fff;white-space:nowrap}
+.badge.uploading{background:#7c3aed}.badge.done{background:#16a34a}.badge.error{background:#dc2626}
+.bar{height:12px;background:#2a2a32;border-radius:99px;overflow:hidden;margin:10px 0 6px}
+.fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width .5s}
+.fill.uploading{background:linear-gradient(90deg,#7c3aed,#e879f9)}
+.fill.done{background:#22c55e}
+.meta{display:flex;justify-content:space-between;color:#aaa;font-size:13px}
+.job a{color:#60a5fa}
+.copy{margin-top:8px;padding:8px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
 </style></head>
-<body><h2>Link to Direct DL</h2>
+<body>
+<div class=head><div class=logo>Link to Direct DL</div>
+<div class=sub>Jekono link dao, direct download link nao</div><div class=line></div></div>
 <input id=url placeholder="Video page / direct link paste koro">
 <input id=name placeholder="Custom name (optional) .mp4">
-<button onclick=go()>Download + Direct Link Banao</button>
+<button class=btn onclick=go()>Download + Direct Link Banao</button>
 <div id=jobs></div>
 <script>
 let myJobs=JSON.parse(localStorage.getItem('jobs')||'[]');
@@ -43,10 +65,16 @@ async function refresh(){
  for(const id of myJobs){
   try{
    const s=await (await fetch('/api/job/'+id)).json();
-   html+='<div class=job><div class=st>'+s.status+'</div>'
-    +(s.message?'<div>'+s.message+'</div>':'')
+   const label={downloading:'Downloading',uploading:'Uploading',done:'Done',error:'Error',queued:'Queued'}[s.status]||s.status;
+   html+='<div class=job><div class=row><div class=name>'+(s.name||s.message||'Processing...')+'</div>'
+    +'<span class="badge '+s.status+'">'+label+'</span></div>'
+    +'<div class=bar><div class="fill '+s.status+'" style="width:'+(s.percent||0)+'%"></div></div>'
+    +'<div class=meta><span>'+(s.percent||0)+'%</span>'
+    +'<span>'+(s.done_mb||0)+' MB / '+(s.total_mb||0)+' MB</span>'
+    +'<span>'+(s.speed_mb||0)+' MB/s</span></div>'
+    +(s.status=='error'?'<div>'+s.message+'</div>':'')
     +(s.direct_url?'<div><a href="'+s.direct_url+'">'+s.direct_url+'</a></div>'
-      +'<button data-copy="'+s.direct_url+'">Copy Link</button>':'')
+      +'<button class=copy data-copy="'+s.direct_url+'">Copy Link</button>':'')
     +'</div>';
   }catch(e){}
  }
@@ -56,8 +84,9 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('[data-copy]');
  if(b) navigator.clipboard.writeText(b.dataset.copy);
 });
-refresh();setInterval(refresh,3000);
-</script></body></html>"""
+refresh();setInterval(refresh,2000);
+</script></body></html>
+"""
 
 def safe_name(name, ext="mp4"):
     name = unquote(str(name or "video")).strip()
@@ -81,6 +110,85 @@ def resolve_pornmz(url):
     return src[0], title, url
 
 
+
+def resolve_hubdrive(url):
+    """hubdrive.blog/file/<id> page theke direct download link ber kore."""
+    m = re.search(r"/file/(\d+)", url)
+    if not m:
+        return None
+    file_id = m.group(1)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+    sess = requests.Session()
+    sess.get(url, headers=headers, timeout=30)
+    r = sess.post("https://hubdrive.blog/ajax.php?ajax=direct-download",
+                  data={"id": file_id},
+                  headers={**headers, "Referer": url,
+                           "X-Requested-With": "XMLHttpRequest", "X-Tz": "+6.00"},
+                  timeout=30)
+    data = r.json()
+    if data.get("code") == "200" and data.get("data", {}).get("gd"):
+        return data["data"]["gd"], data["data"].get("n") or "video", url
+    return None
+
+
+_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+
+def _page_title(page):
+    m = re.search(r'property="og:title" content="([^"]+)"', page) or re.search(r'<title>([^<]+)</title>', page)
+    title = m.group(1).strip() if m else "video"
+    return re.sub(r'\s*[-|]\s*[^\-|]{2,40}$', '', title).strip() or "video"
+
+def resolve_streamtape(url):
+    """Streamtape /v/ ba /e/ page theke get_video direct link."""
+    page = requests.get(url, headers=_UA, timeout=30).text
+    m = re.search(r"get_video\?id=([\w-]+)&(?:amp;)?expires=(\d+)&(?:amp;)?ip=([\w.]+)&(?:amp;)?token=([\w-]+)", page)
+    if not m:
+        m2 = re.search(r"(//\S*get_video\?\S+)", page)
+        if not m2:
+            return None
+        direct = "https:" + m2.group(1).replace("&amp;", "&")
+    else:
+        host = urlparse(url).netloc
+        direct = (f"https://{host}/get_video?id={m.group(1)}&expires={m.group(2)}"
+                  f"&ip={m.group(3)}&token={m.group(4)}&stream=1")
+    return direct, _page_title(page), url
+
+def resolve_doodstream(url):
+    """Doodstream sob mirror: /e/<id> page -> pass_md5 -> direct mp4."""
+    host = urlparse(url).netloc
+    m = re.search(r"/[ed]/([A-Za-z0-9]+)", url)
+    if m:
+        url = f"https://{host}/e/{m.group(1)}"
+    sess = requests.Session()
+    page = sess.get(url, headers=_UA, timeout=30).text
+    pm = re.search(r"(/pass_md5/[^'\"]+)", page)
+    tm = re.search(r"[?&]token=([A-Za-z0-9]+)", page)
+    if not pm or not tm:
+        return None
+    base_url = sess.get(f"https://{host}{pm.group(1)}",
+                        headers={**_UA, "Referer": url}, timeout=30).text.strip()
+    if not base_url.startswith("http"):
+        return None
+    rand = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(10))
+    direct = f"{base_url}{rand}?token={tm.group(1)}&expiry={int(time.time()*1000)}"
+    return direct, _page_title(page), url
+
+_STREAMTAPE_HOSTS = ("streamtape.", "streamta.pe", "stape.", "streamtapeadblock", "tpead.", "tapead", "tapecontent.")
+_DOOD_HOSTS = ("dood.", "doodstream.", "d000d.", "d0000d.", "doodstream", "ds2play.", "doodplay.", "dsvplay.", "playmogo.", "my3cloud.")
+
+
+def resolve_vidara(url):
+    """vidaraa.cc/e/<filecode> -> /api/stream theke m3u8 direct link."""
+    host = urlparse(url).netloc
+    filecode = urlparse(url).path.rstrip("/").split("/")[-1]
+    r = requests.post(f"https://{host}/api/stream",
+                      json={"filecode": filecode, "device": "desktop", "codecs": []},
+                      headers={**_UA, "Referer": url}, timeout=30)
+    data = r.json()
+    if data.get("streaming_url"):
+        return data["streaming_url"], data.get("title") or "video", url
+    return None
+
 def resolve_generic_page(url):
     """Jekono video page: HTML theke og:video / video src / mp4 / m3u8
     source ber kore, referer shoho download-er jonno."""
@@ -95,6 +203,10 @@ def resolve_generic_page(url):
         r'<source[^>]+src="([^"]+)"',
         r'https?://[^"\']+\.m3u8[^"\']*',
         r'https?://[^"\']+\.mp4[^"\']*',
+        r'setVideoUrl(?:High|Low)?\(["\']([^"\']+)',
+        r'file\s*:\s*["\'](https?://[^"\']+)',
+        r'sources?\s*:\s*\[\{[^}]*["\']?(https?://[^"\'\s]+)',
+        r'player\.src\(["\']([^"\']+)',
     ]
     for pat in patterns:
         m = re.search(pat, page, re.I)
@@ -116,67 +228,133 @@ def _is_real_media(path):
     except Exception:
         return False
 
-def download_stream(url, out_path, referer=None):
+def download_stream(url, out_path, referer=None, job_id=None, name=''):
     # Age yt-dlp + browser impersonation diye try (Cloudflare/referer check
     # bypass-e kaj kore), fail korle direct requests.
     cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
            "--impersonate", "chrome", "-o", out_path, url]
     if referer:
         cmd += ["--add-header", f"Referer:{referer}"]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-    if result.returncode == 0 and _is_real_media(out_path):
+    if _run_ytdlp(cmd, job_id, name) == 0 and _is_real_media(out_path):
         return out_path
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
-    if referer:
-        headers["Referer"] = referer
-    with requests.get(url, headers=headers, stream=True, timeout=60) as r:
-        r.raise_for_status()
-        if "text/html" in r.headers.get("Content-Type", ""):
-            raise RuntimeError("Site video na diye HTML page dicche (block/referer check)")
-        with open(out_path, "wb") as f:
-            for chunk in r.iter_content(1024 * 1024):
-                f.write(chunk)
+    # Kichu host (filebin) browser UA-te HTML verification page dey,
+    # curl UA-te asol file dey — tai 2 rokom UA diye try.
+    for ua in ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+               "curl/8.5.0"]:
+        headers = {"User-Agent": ua, "Accept": "*/*"}
+        if referer:
+            headers["Referer"] = referer
+        with requests.get(url, headers=headers, stream=True, timeout=60) as r:
+            r.raise_for_status()
+            if "text/html" in r.headers.get("Content-Type", ""):
+                continue
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0; t0 = time.time()
+            with open(out_path, "wb") as f:
+                for chunk in r.iter_content(1024 * 1024):
+                    f.write(chunk); done += len(chunk)
+                    if job_id:
+                        set_progress(job_id, "downloading", name, done, total,
+                                     done / max(time.time()-t0, 0.1))
+            break
+    else:
+        raise RuntimeError("Site video na diye HTML page dicche (block/referer check)")
     if not _is_real_media(out_path):
         raise RuntimeError("Download howa file asol video na (HTML/block page)")
     return out_path
 
-def download(url, custom_name):
+
+def _run_ytdlp(cmd, job_id=None, name=""):
+    """yt-dlp chaliye [download] x% line theke progress update kore."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, bufsize=1)
+    last_err = []
+    for line in proc.stdout:
+        last_err.append(line)
+        m = re.search(r"\[download\]\s+([\d.]+)% of\s+~?([\d.]+)(KiB|MiB|GiB).*?at\s+([\d.]+)(KiB|MiB|GiB)/s", line)
+        if m and job_id:
+            mult = {"KiB": 1024, "MiB": 1048576, "GiB": 1073741824}
+            total = float(m.group(2)) * mult[m.group(3)]
+            speed = float(m.group(4)) * mult[m.group(5)]
+            set_progress(job_id, "downloading", name,
+                         total * float(m.group(1)) / 100, total, speed)
+    proc.wait()
+    _run_ytdlp.last_output = "".join(last_err)
+    return proc.returncode
+
+def download(url, custom_name, job_id=None):
     referer = None
     title = None
     if "pornmz." in urlparse(url).netloc:
         resolved = resolve_pornmz(url)
         if resolved:
             url, title, referer = resolved
+    if "hubdrive." in urlparse(url).netloc:
+        resolved = resolve_hubdrive(url)
+        if resolved:
+            url, title, referer = resolved
+    host = urlparse(url).netloc.lower()
+    if any(h in host for h in _STREAMTAPE_HOSTS):
+        resolved = resolve_streamtape(url)
+        if resolved:
+            url, title, referer = resolved
+    if any(h in host for h in _DOOD_HOSTS):
+        resolved = resolve_doodstream(url)
+        if resolved:
+            url, title, referer = resolved
+    if "vidara" in host:
+        resolved = resolve_vidara(url)
+        if resolved:
+            url, title, referer = resolved
     name = safe_name(custom_name or title or os.path.basename(urlparse(url).path) or "video")
     out_path = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex[:8] + "-" + name)
     if re.search(r'\.(mp4|mkv|webm|mp3|zip)(\?|$)', url, re.I):
-        download_stream(url, out_path, referer)
+        download_stream(url, out_path, referer, job_id, name)
     else:
         cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
                "--impersonate", "chrome", "-o", out_path, url]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-        if result.returncode != 0:
+        rc = _run_ytdlp(cmd, job_id, name)
+        if rc != 0:
             cmd.remove("--impersonate"); cmd.remove("chrome")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-        if result.returncode != 0:
+            rc = _run_ytdlp(cmd, job_id, name)
+        if rc != 0:
             # yt-dlp fail korle page scrape kore stream ber korar try
             resolved = resolve_generic_page(url)
             if not resolved:
-                raise RuntimeError(result.stderr.strip()[-500:])
+                raise RuntimeError(_run_ytdlp.last_output.strip()[-500:])
             stream_url, page_title, page_referer = resolved
             if not custom_name and not title:
                 name = safe_name(page_title)
                 out_path = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex[:8] + "-" + name)
-            return download_stream(stream_url, out_path, page_referer), name
+            return download_stream(stream_url, out_path, page_referer, job_id, name), name
     if not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
         raise RuntimeError("Download fail: file pawa jay nai")
     return out_path, name
 
-def upload_direct(path, name):
+class _ProgressFile:
+    def __init__(self, path, job_id, name):
+        self.f = open(path, "rb"); self.total = os.path.getsize(path)
+        self.done = 0; self.job_id = job_id; self.name = name; self.t0 = time.time()
+    def read(self, size=-1):
+        chunk = self.f.read(size)
+        self.done += len(chunk)
+        if self.job_id:
+            set_progress(self.job_id, "uploading", self.name, self.done, self.total,
+                         self.done / max(time.time()-self.t0, 0.1))
+        return chunk
+    def __len__(self):
+        return self.total
+    def close(self):
+        self.f.close()
+
+def upload_direct(path, name, job_id=None):
     if PIXELDRAIN_KEY:
-        with open(path, "rb") as f:
+        f = _ProgressFile(path, job_id, name)
+        try:
             r = requests.put(f"https://pixeldrain.com/api/file/{name}",
                              auth=("", PIXELDRAIN_KEY), data=f, timeout=3600)
+        finally:
+            f.close()
         data = r.json()
         if data.get("id"):
             return f"https://pixeldrain.com/api/file/{data['id']}?download"
@@ -184,21 +362,26 @@ def upload_direct(path, name):
     # Filebin: direct .mp4 link, bot diye dl hoy
     bin_name = "shakib" + uuid.uuid4().hex[:12]
     url = f"https://filebin.net/{bin_name}/{name}"
-    with open(path, "rb") as f:
+    f = _ProgressFile(path, job_id, name)
+    try:
         r = requests.put(url, data=f, timeout=3600)
+    finally:
+        f.close()
     if r.status_code not in (200, 201):
         raise RuntimeError(f"Filebin upload fail: HTTP {r.status_code}")
     return url
 
 def run_job(job_id, url, custom_name):
     try:
-        jobs[job_id] = {"status": "downloading", "message": "Link theke download hocche..."}
-        path, name = download(url, custom_name)
+        set_progress(job_id, "downloading", "", 0, 0, 0, "Link theke download hocche...")
+        path, name = download(url, custom_name, job_id)
         size_mb = os.path.getsize(path) / 1048576
-        jobs[job_id] = {"status": "uploading", "message": f"{name} ({size_mb:.0f} MB) upload hocche..."}
-        direct = upload_direct(path, name)
+        set_progress(job_id, "uploading", name, 0, os.path.getsize(path), 0)
+        direct = upload_direct(path, name, job_id)
         os.remove(path)
-        jobs[job_id] = {"status": "done", "message": f"{name} ({size_mb:.0f} MB) ready",
+        jobs[job_id] = {"status": "done", "name": name, "percent": 100,
+                        "done_mb": round(size_mb, 1), "total_mb": round(size_mb, 1),
+                        "speed_mb": 0, "message": f"{name} ({size_mb:.0f} MB) ready",
                         "direct_url": direct}
     except Exception as e:
         jobs[job_id] = {"status": "error", "message": str(e)}
