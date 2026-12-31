@@ -409,5 +409,85 @@ def job_status(job_id):
 def health():
     return "ok"
 
+
+# ---------- Telegram bot (same service theke web + bot control) ----------
+# Env: sudhu BOT_TOKEN (BotFather). API_ID/API_HASH lage na,
+# Bot API HTTP diye chole.
+def _start_bot():
+    token = os.environ.get("BOT_TOKEN", "")
+    if not token:
+        print("BOT_TOKEN nai, sudhu web cholbe")
+        return
+    api = f"https://api.telegram.org/bot{token}"
+
+    def tg(method, **data):
+        try:
+            return requests.post(f"{api}/{method}", json=data, timeout=70).json()
+        except Exception as e:
+            print("telegram error:", e)
+            return {}
+
+    def bar(pct):
+        filled = int(pct / 5)
+        return "█" * filled + "░" * (20 - filled)
+
+    def handle(chat_id, text):
+        if text.startswith("/start"):
+            tg("sendMessage", chat_id=chat_id,
+               text="Link dao vai, Pixeldrain direct link baniye dibo.\n"
+                    "Example: /pd https://example.com/video-page\n"
+                    "Ba sudhu link pathalei hobe.")
+            return
+        m = re.search(r"https?://\S+", text)
+        if not m:
+            tg("sendMessage", chat_id=chat_id, text="Link dao vai: /pd <link>")
+            return
+        url = m.group(0)
+        name = text[m.end():].strip() or None
+        job_id = uuid.uuid4().hex
+        jobs[job_id] = {"status": "queued"}
+        threading.Thread(target=run_job, args=(job_id, url, name), daemon=True).start()
+        sent = tg("sendMessage", chat_id=chat_id, text="⏳ Job shuru hocche...")
+        msg_id = sent.get("result", {}).get("message_id")
+        last = ""
+        while True:
+            time.sleep(3)
+            st = jobs.get(job_id, {})
+            status = st.get("status")
+            if status == "done":
+                tg("editMessageText", chat_id=chat_id, message_id=msg_id,
+                   text=f"✅ {st.get('name','video')} ({st.get('total_mb',0)} MB) ready\n\n{st.get('direct_url')}")
+                return
+            if status == "error":
+                tg("editMessageText", chat_id=chat_id, message_id=msg_id,
+                   text=f"❌ Error: {st.get('message','unknown')}")
+                return
+            pct = st.get("percent") or 0
+            label = "⬇️ Downloading" if status == "downloading" else "⬆️ Uploading"
+            txt = (f"{label}\n{st.get('name') or 'Processing...'}\n"
+                   f"{bar(pct)} {pct}%\n"
+                   f"{st.get('done_mb',0)} MB / {st.get('total_mb',0)} MB • {st.get('speed_mb',0)} MB/s")
+            if txt != last and msg_id:
+                tg("editMessageText", chat_id=chat_id, message_id=msg_id, text=txt)
+                last = txt
+
+    print("Telegram bot starting (Bot API)...")
+    offset = 0
+    while True:
+        try:
+            data = tg("getUpdates", offset=offset, timeout=50)
+            for upd in data.get("result", []):
+                offset = upd["update_id"] + 1
+                msg = upd.get("message") or {}
+                chat_id = msg.get("chat", {}).get("id")
+                text = msg.get("text") or ""
+                if chat_id and text:
+                    threading.Thread(target=handle, args=(chat_id, text), daemon=True).start()
+        except Exception as e:
+            print("bot poll error:", e)
+            time.sleep(5)
+
+threading.Thread(target=_start_bot, daemon=True).start()
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
