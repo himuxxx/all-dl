@@ -46,12 +46,16 @@ async function refresh(){
    html+='<div class=job><div class=st>'+s.status+'</div>'
     +(s.message?'<div>'+s.message+'</div>':'')
     +(s.direct_url?'<div><a href="'+s.direct_url+'">'+s.direct_url+'</a></div>'
-      +'<button onclick="navigator.clipboard.writeText(\''+s.direct_url+'\')">Copy Link</button>':'')
+      +'<button data-copy="'+s.direct_url+'">Copy Link</button>':'')
     +'</div>';
   }catch(e){}
  }
  box.innerHTML=html;
 }
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-copy]');
+ if(b) navigator.clipboard.writeText(b.dataset.copy);
+});
 refresh();setInterval(refresh,3000);
 </script></body></html>"""
 
