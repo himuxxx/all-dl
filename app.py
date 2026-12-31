@@ -21,68 +21,100 @@ HTML = """<!doctype html><html><head><meta charset=utf-8>
 <title>Link to Direct DL</title>
 <style>
 *{box-sizing:border-box;font-family:system-ui,sans-serif}
-body{background:#0f0f12;color:#eee;max-width:700px;margin:30px auto;padding:18px}
-.head{text-align:center;margin-bottom:18px}
+body{background:radial-gradient(700px 320px at 50% -60px,#312e81,#0f0f12);color:#eee;max-width:960px;margin:26px auto;padding:18px}
+.head{text-align:center;margin-bottom:16px}
 .logo{font-size:36px;font-weight:900;background:linear-gradient(90deg,#38bdf8,#2563eb,#a855f7,#ec4899);-webkit-background-clip:text;background-clip:text;color:transparent}
-.sub{color:#9ca3af;font-size:14px;margin-top:6px}
+.sub{color:#9ca3af;font-size:14px;margin-top:5px}
 .line{width:90px;height:4px;border-radius:99px;margin:12px auto 0;background:linear-gradient(90deg,#38bdf8,#a855f7,#ec4899)}
 input{width:100%;padding:13px;margin:6px 0;border-radius:10px;border:1px solid #333;background:#1b1b20;color:#eee}
-.btn{width:100%;padding:14px;border:0;border-radius:10px;background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff;font-weight:700;font-size:16px;cursor:pointer}
-.job{background:#1a1a20;border:1px solid #2c2c34;border-radius:12px;padding:14px;margin-top:12px;word-break:break-all}
+.btn{width:100%;padding:14px;border:0;border-radius:10px;background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff;font-weight:700;font-size:16px;cursor:pointer;box-shadow:0 6px 24px rgba(124,58,237,.45);transition:transform .1s,opacity .2s}
+.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.65;cursor:wait}
+.spin{display:inline-block;width:16px;height:16px;border:3px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+@media(max-width:680px){.cols{grid-template-columns:1fr}}
+.panel{background:rgba(26,26,32,.88);border:1px solid #2c2c34;border-radius:14px;padding:14px}
+.ptitle{font-weight:800;display:flex;justify-content:space-between;align-items:center}
+.count{background:#2563eb;color:#fff;border-radius:99px;padding:2px 10px;font-size:12px}
+.count.done{background:#16a34a}
+.job{background:#141419;border:1px solid #26262e;border-radius:12px;padding:12px;margin-top:10px;word-break:break-all}
 .row{display:flex;justify-content:space-between;gap:10px;align-items:center}
-.name{font-weight:700}
-.badge{font-size:12px;padding:4px 10px;border-radius:99px;background:#1d4ed8;color:#fff;white-space:nowrap}
+.name{font-weight:700;font-size:14px}
+.badge{font-size:11px;padding:4px 9px;border-radius:99px;background:#1d4ed8;color:#fff;white-space:nowrap}
 .badge.uploading{background:#7c3aed}.badge.done{background:#16a34a}.badge.error{background:#dc2626}
-.bar{height:12px;background:#2a2a32;border-radius:99px;overflow:hidden;margin:10px 0 6px}
+.bar{height:11px;background:#2a2a32;border-radius:99px;overflow:hidden;margin:9px 0 5px}
 .fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#2563eb,#38bdf8);transition:width .5s}
 .fill.uploading{background:linear-gradient(90deg,#7c3aed,#e879f9)}
 .fill.done{background:#22c55e}
-.meta{display:flex;justify-content:space-between;color:#aaa;font-size:13px}
-.job a{color:#60a5fa}
-.copy{margin-top:8px;padding:8px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
+.meta{display:flex;justify-content:space-between;color:#aaa;font-size:12px}
+.job a{color:#60a5fa;font-size:13px}
+.copy{margin-top:8px;padding:7px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}
+.empty{color:#777;text-align:center;padding:18px 0;font-size:13px}
+.err{color:#fca5a5;font-size:13px;margin-top:6px}
 </style></head>
 <body>
 <div class=head><div class=logo>Link to Direct DL</div>
 <div class=sub>Jekono link dao, direct download link nao</div><div class=line></div></div>
 <input id=url placeholder="Video page / direct link paste koro">
 <input id=name placeholder="Custom name (optional) .mp4">
-<button class=btn onclick=go()>Download + Direct Link Banao</button>
-<div id=jobs></div>
+<button class=btn id=goBtn onclick=go()>Download + Direct Link Banao</button>
+<div class=cols>
+<div class=panel><div class=ptitle>In Progress <span class=count id=progCount>0</span></div><div id=prog></div></div>
+<div class=panel><div class=ptitle>Complete <span class="count done" id=doneCount>0</span></div><div id=done></div></div>
+</div>
 <script>
 let myJobs=JSON.parse(localStorage.getItem('jobs')||'[]');
 async function go(){
  const url=document.getElementById('url').value.trim();
  if(!url) return;
- const r=await fetch('/api/job',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({url:url,name:document.getElementById('name').value})});
- const j=await r.json();
- if(j.id){myJobs.unshift(j.id);localStorage.setItem('jobs',JSON.stringify(myJobs));}
- document.getElementById('url').value='';document.getElementById('name').value='';
- refresh();
+ const btn=document.getElementById('goBtn');
+ btn.disabled=true;
+ btn.innerHTML='<span class=spin></span>Job shuru hocche...';
+ try{
+  const r=await fetch('/api/job',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({url:url,name:document.getElementById('name').value})});
+  const j=await r.json();
+  if(j.id){myJobs.unshift(j.id);localStorage.setItem('jobs',JSON.stringify(myJobs));}
+  document.getElementById('url').value='';document.getElementById('name').value='';
+  await refresh();
+ }catch(e){}
+ btn.disabled=false;
+ btn.textContent='Download + Direct Link Banao';
+}
+function card(s){
+ const label={downloading:'Downloading',uploading:'Uploading',done:'Done',error:'Error',queued:'Queued'}[s.status]||s.status;
+ return '<div class=job><div class=row><div class=name>'+(s.name||'Processing...')+'</div>'
+  +'<span class="badge '+s.status+'">'+label+'</span></div>'
+  +'<div class=bar><div class="fill '+s.status+'" style="width:'+(s.percent||0)+'%"></div></div>'
+  +'<div class=meta><span>'+(s.percent||0)+'%</span>'
+  +'<span>'+(s.done_mb||0)+' MB / '+(s.total_mb||0)+' MB</span>'
+  +'<span>'+(s.speed_mb||0)+' MB/s</span></div>'
+  +(s.status=='error'?'<div class=err>'+(s.message||'')+'</div>':'')
+  +(s.direct_url?'<div><a href="'+s.direct_url+'">'+s.direct_url+'</a></div>'
+    +'<button class=copy data-copy="'+s.direct_url+'">Copy Link</button>':'')
+  +'</div>';
 }
 async function refresh(){
- const box=document.getElementById('jobs');let html='';
+ let prog='',done='',pc=0,dc=0,alive=[];
  for(const id of myJobs){
   try{
    const s=await (await fetch('/api/job/'+id)).json();
-   const label={downloading:'Downloading',uploading:'Uploading',done:'Done',error:'Error',queued:'Queued'}[s.status]||s.status;
-   html+='<div class=job><div class=row><div class=name>'+(s.name||s.message||'Processing...')+'</div>'
-    +'<span class="badge '+s.status+'">'+label+'</span></div>'
-    +'<div class=bar><div class="fill '+s.status+'" style="width:'+(s.percent||0)+'%"></div></div>'
-    +'<div class=meta><span>'+(s.percent||0)+'%</span>'
-    +'<span>'+(s.done_mb||0)+' MB / '+(s.total_mb||0)+' MB</span>'
-    +'<span>'+(s.speed_mb||0)+' MB/s</span></div>'
-    +(s.status=='error'?'<div>'+s.message+'</div>':'')
-    +(s.direct_url?'<div><a href="'+s.direct_url+'">'+s.direct_url+'</a></div>'
-      +'<button class=copy data-copy="'+s.direct_url+'">Copy Link</button>':'')
-    +'</div>';
+   if(s.message=='Job nai') continue;
+   alive.push(id);
+   if(s.status=='done'||s.status=='error'){done+=card(s);dc++;}
+   else{prog+=card(s);pc++;}
   }catch(e){}
  }
- box.innerHTML=html;
+ if(alive.length!=myJobs.length){myJobs=alive;localStorage.setItem('jobs',JSON.stringify(myJobs));}
+ document.getElementById('prog').innerHTML=prog||'<div class=empty>Kono job cholche na</div>';
+ document.getElementById('done').innerHTML=done||'<div class=empty>Complete job ekhane ashbe</div>';
+ document.getElementById('progCount').textContent=pc;
+ document.getElementById('doneCount').textContent=dc;
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-copy]');
- if(b) navigator.clipboard.writeText(b.dataset.copy);
+ if(b){navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied!';}
 });
 refresh();setInterval(refresh,2000);
 </script></body></html>
@@ -285,30 +317,36 @@ def _run_ytdlp(cmd, job_id=None, name=""):
 def download(url, custom_name, job_id=None):
     referer = None
     title = None
+    direct = False
     if "pornmz." in urlparse(url).netloc:
         resolved = resolve_pornmz(url)
         if resolved:
             url, title, referer = resolved
+            direct = True
     if "hubdrive." in urlparse(url).netloc:
         resolved = resolve_hubdrive(url)
         if resolved:
             url, title, referer = resolved
+            direct = True
     host = urlparse(url).netloc.lower()
     if any(h in host for h in _STREAMTAPE_HOSTS):
         resolved = resolve_streamtape(url)
         if resolved:
             url, title, referer = resolved
+            direct = True
     if any(h in host for h in _DOOD_HOSTS):
         resolved = resolve_doodstream(url)
         if resolved:
             url, title, referer = resolved
+            direct = True
     if "vidara" in host:
         resolved = resolve_vidara(url)
         if resolved:
             url, title, referer = resolved
+            direct = True
     name = safe_name(custom_name or title or os.path.basename(urlparse(url).path) or "video")
     out_path = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex[:8] + "-" + name)
-    if re.search(r'\.(mp4|mkv|webm|mp3|zip)(\?|$)', url, re.I):
+    if direct or re.search(r'\.(mp4|mkv|webm|mp3|zip)(\?|$)', url, re.I):
         download_stream(url, out_path, referer, job_id, name)
     else:
         cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
@@ -384,7 +422,7 @@ def run_job(job_id, url, custom_name):
                         "speed_mb": 0, "message": f"{name} ({size_mb:.0f} MB) ready",
                         "direct_url": direct}
     except Exception as e:
-        jobs[job_id] = {"status": "error", "message": str(e)}
+        jobs[job_id] = {"status": "error", "name": "Error", "percent": 0, "message": str(e)[-300:]}
 
 @app.route("/")
 def index():
