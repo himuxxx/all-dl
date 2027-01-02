@@ -206,7 +206,7 @@ def resolve_doodstream(url):
     return direct, _page_title(page), url
 
 _STREAMTAPE_HOSTS = ("streamtape.", "streamta.pe", "stape.", "streamtapeadblock", "tpead.", "tapead", "tapecontent.")
-_DOOD_HOSTS = ("dood.", "doodstream.", "d000d.", "d0000d.", "doodstream", "ds2play.", "doodplay.", "dsvplay.", "playmogo.", "my3cloud.")
+_DOOD_HOSTS = ("dood.", "doodstream.", "d000d.", "d0000d.", "doodstream", "ds2play.", "doodplay.", "dsvplay.", "playmogo.", "my3cloud.", "seen.st", "lulustream.", "luluvids.")
 
 
 def resolve_vidara(url):
@@ -467,7 +467,7 @@ def download_stream(url, out_path, referer=None, job_id=None, name=''):
     # bypass-e kaj kore), fail korle direct requests.
     if not re.search(r'\.(aspx|php)(\?|$)', url, re.I):
         cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
-               "--impersonate", "chrome", "-o", out_path, url]
+               "--no-check-certificate", "--impersonate", "chrome", "-o", out_path, url]
         if referer:
             cmd += ["--add-header", f"Referer:{referer}"]
         if _run_ytdlp(cmd, job_id, name) == 0 and _is_real_media(out_path):
@@ -517,6 +517,56 @@ def _run_ytdlp(cmd, job_id=None, name=""):
     _run_ytdlp.last_output = "".join(last_err)
     return proc.returncode
 
+def resolve_thepornbang(url):
+    r = requests.get(url, headers={"User-Agent": _UA}, timeout=30)
+    page = r.text
+    streams = re.findall(r'https?://[^"\' ]+/get_stream/[^"\' ]+-(\d+)\.mp4[^"\' ]*', page)
+    links = re.findall(r'(https?://[^"\' ]+/get_stream/[^"\' ]+-(\d+)\.mp4[^"\' ]*)', page)
+    if not links:
+        return None
+    links = [(u.replace("&amp;", "&"), int(q)) for u, q in links]
+    under = [x for x in links if x[1] <= 720]
+    best = max(under or links, key=lambda x: x[1])
+    m = re.search(r"<title>([^<]+)</title>", page, re.I)
+    title = m.group(1).strip() if m else "video"
+    return best[0], title, url
+
+def resolve_pornone(url):
+    r = requests.get(url, headers={"User-Agent": _UA}, timeout=30)
+    page = r.text
+    links = re.findall(r'(https?://[^"\' ]+/vid2/[^"\' ]+_(\d+)x(\d+)_[^"\' ]+\.mp4[^"\' ]*)', page)
+    if not links:
+        return None
+    links = [(u.replace("&amp;", "&"), int(h)) for u, w, h in links]
+    under = [x for x in links if x[1] <= 720]
+    best = max(under or links, key=lambda x: x[1])
+    m = re.search(r"<title>([^<]+)</title>", page, re.I)
+    title = re.sub(r"\s*[\u2014-]\s*PornOne.*$", "", m.group(1)).strip() if m else "video"
+    return best[0], title, url
+
+def resolve_xfilesharing(url):
+    sess = requests.Session()
+    r = sess.get(url, headers={"User-Agent": _UA}, timeout=30)
+    page = r.text
+    m = re.search(r"<title>(?:Download )?([^<]+)</title>", page, re.I)
+    title = m.group(1).strip() if m else "video"
+    fid = urlparse(url).path.strip("/").split("/")[-1]
+    for op in ("download2", "download1"):
+        try:
+            r2 = sess.post(r.url, data={"op": op, "id": fid, "rand": "",
+                           "referer": "", "method_free": "Free Download"},
+                           headers={"User-Agent": _UA, "Referer": r.url},
+                           timeout=30, allow_redirects=False)
+            loc = r2.headers.get("Location", "")
+            if loc and ".mp4" in loc:
+                return loc, title, url
+            links = re.findall(r'href="([^"]+\.mp4[^"]*)"', r2.text)
+            if links:
+                return links[0].replace("&amp;", "&"), title, url
+        except Exception:
+            pass
+    return None
+
 def download(url, custom_name, job_id=None):
     referer = None
     title = None
@@ -532,6 +582,20 @@ def download(url, custom_name, job_id=None):
             url, title, referer = resolved
             direct = True
     host = urlparse(url).netloc.lower()
+    if "xhcdn" in url and ".av1" in url:
+        url = url.replace(".av1.mp4.m3u8", ".h264.mp4.m3u8")
+    if "frdl" in host or "flash-files" in host:
+        resolved = resolve_xfilesharing(url)
+        if resolved:
+            url, title, referer = resolved; direct = True
+    if "pornone" in host:
+        resolved = resolve_pornone(url)
+        if resolved:
+            url, title, referer = resolved; direct = True
+    if "thepornbang" in host:
+        resolved = resolve_thepornbang(url)
+        if resolved:
+            url, title, referer = resolved; direct = True
     if any(h in host for h in _STREAMTAPE_HOSTS):
         resolved = resolve_streamtape(url)
         if resolved:
@@ -600,7 +664,7 @@ def download(url, custom_name, job_id=None):
             pass
     ytdlp_format = None
     if "noodlemagazine" in host:
-        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        ytdlp_format = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b"
     if "noodlemagazine" in host and not title:
         try:
             title = _page_title(requests.get(url, headers=_UA, timeout=30).text)
@@ -608,7 +672,7 @@ def download(url, custom_name, job_id=None):
             pass
     xhamster_urls = None
     if re.search(r'(xhamster\d*\.|xhms\.pro|xhday\.com|xhvid\.com)', host):
-        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        ytdlp_format = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b"
         path = urlparse(url).path
         xhamster_urls = [f"https://{m}{path}" for m in
                          ("xhamster.desi", "xhms.pro", "xhvid.com",
@@ -627,7 +691,7 @@ def download(url, custom_name, job_id=None):
             slug = re.sub(r'-[A-Za-z0-9]{6,}$', '', os.path.basename(path))
             title = slug.replace("-", " ").strip().title() or None
     if "neporn" in host:
-        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        ytdlp_format = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b"
         if not title:
             try:
                 t = _page_title(requests.get(url, headers=_UA, timeout=30).text)
@@ -635,7 +699,7 @@ def download(url, custom_name, job_id=None):
             except Exception:
                 pass
     if "wowxxx" in host:
-        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        ytdlp_format = "bv*[height<=720][vcodec^=avc1]+ba/b[height<=720][vcodec^=avc1]/bv*[height<=720]+ba/b[height<=720]/b"
         try:
             page = requests.get(url, headers=_UA, timeout=30).text
             tm = re.search(r'<title>([^<]+)</title>', page)
@@ -651,7 +715,7 @@ def download(url, custom_name, job_id=None):
         rc = 1
         for try_url in (xhamster_urls or [url]):
             cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
-                   "--impersonate", "chrome", "-o", out_path, try_url]
+                   "--no-check-certificate", "--impersonate", "chrome", "-o", out_path, try_url]
             if ytdlp_format:
                 cmd[3:3] = ["-f", ytdlp_format]
             rc = _run_ytdlp(cmd, job_id, name)
