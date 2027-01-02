@@ -609,7 +609,7 @@ def download(url, custom_name, job_id=None):
     host = urlparse(url).netloc.lower()
     if "xhcdn" in url and ".av1" in url:
         url = url.replace(".av1.mp4.m3u8", ".h264.mp4.m3u8")
-    if "vkuser" in host:
+    if "vkuser" in host or "okcdn" in host:
         direct = True
     if "frdl" in host or "flash-files" in host:
         resolved = resolve_xfilesharing(url)
