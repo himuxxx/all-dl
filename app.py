@@ -472,6 +472,27 @@ def download_stream(url, out_path, referer=None, job_id=None, name=''):
             cmd += ["--add-header", f"Referer:{referer}"]
         if _run_ytdlp(cmd, job_id, name) == 0 and _is_real_media(out_path):
             return out_path
+    # curl_cffi browser impersonation try
+    try:
+        from curl_cffi import requests as cffi_requests
+        headers = {"Accept": "*/*"}
+        if referer:
+            headers["Referer"] = referer
+        with cffi_requests.get(url, headers=headers, cookies=_COOKIES.get(url),
+                               impersonate="chrome", stream=True, timeout=60) as r:
+            if r.status_code == 200 and "text/html" not in r.headers.get("Content-Type", ""):
+                total = int(r.headers.get("Content-Length") or 0)
+                done = 0; t0 = time.time()
+                with open(out_path, "wb") as f:
+                    for chunk in r.iter_content(1024 * 1024):
+                        f.write(chunk); done += len(chunk)
+                        if job_id:
+                            set_progress(job_id, "downloading", name, done, total,
+                                         done / max(time.time()-t0, 0.1))
+                if _is_real_media(out_path):
+                    return out_path
+    except Exception:
+        pass
     # Kichu host (filebin) browser UA-te HTML verification page dey,
     # curl UA-te asol file dey — tai 2 rokom UA diye try.
     for ua in ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
@@ -479,7 +500,7 @@ def download_stream(url, out_path, referer=None, job_id=None, name=''):
         headers = {"User-Agent": ua, "Accept": "*/*"}
         if referer:
             headers["Referer"] = referer
-        with requests.get(url, headers=headers, stream=True, timeout=60) as r:
+        with requests.get(url, headers=headers, cookies=_COOKIES.get(url), stream=True, timeout=60) as r:
             r.raise_for_status()
             if "text/html" in r.headers.get("Content-Type", ""):
                 continue
@@ -517,8 +538,11 @@ def _run_ytdlp(cmd, job_id=None, name=""):
     _run_ytdlp.last_output = "".join(last_err)
     return proc.returncode
 
+_COOKIES = {}
+
 def resolve_thepornbang(url):
-    r = requests.get(url, headers=_UA, timeout=30)
+    sess = requests.Session()
+    r = sess.get(url, headers=_UA, timeout=30)
     page = r.text
     streams = re.findall(r'https?://[^"\' ]+/get_stream/[^"\' ]+-(\d+)\.mp4[^"\' ]*', page)
     links = re.findall(r'(https?://[^"\' ]+/get_stream/[^"\' ]+-(\d+)\.mp4[^"\' ]*)', page)
@@ -529,6 +553,7 @@ def resolve_thepornbang(url):
     best = max(under or links, key=lambda x: x[1])
     m = re.search(r"<title>([^<]+)</title>", page, re.I)
     title = m.group(1).strip() if m else "video"
+    _COOKIES[best[0]] = sess.cookies.get_dict()
     return best[0], title, url
 
 def resolve_pornone(url):
@@ -584,6 +609,8 @@ def download(url, custom_name, job_id=None):
     host = urlparse(url).netloc.lower()
     if "xhcdn" in url and ".av1" in url:
         url = url.replace(".av1.mp4.m3u8", ".h264.mp4.m3u8")
+    if "vkuser" in host:
+        direct = True
     if "frdl" in host or "flash-files" in host:
         resolved = resolve_xfilesharing(url)
         if resolved:
