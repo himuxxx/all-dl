@@ -233,7 +233,8 @@ def resolve_brazz(url):
     sm = re.search(r'src:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', player)
     if not sm:
         return None
-    return urljoin(player_url, sm.group(1)), _page_title(page), player_url
+    title = re.sub(r'^[^\-|]{2,30}\s*[-|]\s*', '', _page_title(page)).strip()
+    return urljoin(player_url, sm.group(1)), title or _page_title(page), player_url
 
 def resolve_generic_page(url):
     """Jekono video page: HTML theke og:video / video src / mp4 / m3u8
@@ -513,7 +514,7 @@ def _start_bot():
             status = st.get("status")
             if status == "done":
                 tg("editMessageText", chat_id=chat_id, message_id=msg_id,
-                   text=f"✅ {st.get('name','video')} ({st.get('total_mb',0)} MB) ready\n\n{st.get('direct_url')}")
+                   text=f"{st.get('direct_url')}\n{st.get('name','video')}")
                 return
             if status == "error":
                 tg("editMessageText", chat_id=chat_id, message_id=msg_id,
