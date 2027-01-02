@@ -233,8 +233,172 @@ def resolve_brazz(url):
     sm = re.search(r'src:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', player)
     if not sm:
         return None
-    title = re.sub(r'^[^\-|]{2,30}\s*[-|]\s*', '', _page_title(page)).strip()
-    return urljoin(player_url, sm.group(1)), title or _page_title(page), player_url
+    tm = re.search(r'<title>([^<]+)</title>', page)
+    title = tm.group(1).strip() if tm else _page_title(page)
+    title = re.sub(r'^Brazz\.Org\s*[-|]\s*', '', title, flags=re.I).strip()
+    return urljoin(player_url, sm.group(1)), title or "video", player_url
+
+
+def resolve_xdl(url):
+    """xdl.my.id download.php page -> Direct Download POST -> final file URL + real name."""
+    sess = requests.Session()
+    sess.headers.update(_UA)
+    page = sess.get(url, timeout=30).text
+    nm = re.search(r'Download Ready.*?>\s*([^<]+\.(?:mp4|mkv|webm|mp3|zip))', page, re.S | re.I)
+    name = nm.group(1).strip() if nm else None
+    r = sess.post(url, data={"download": "1"}, headers={"Referer": url},
+                  stream=True, timeout=60)
+    final = r.url
+    disp = r.headers.get("Content-Disposition", "")
+    fm = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', disp)
+    if fm:
+        name = unquote(fm.group(1)).strip()
+    ok = "video" in r.headers.get("Content-Type", "") or bool(fm)
+    r.close()
+    if not ok or final == url:
+        return None
+    return final, name, url
+
+
+def resolve_howblogs(url):
+    """howblogs.xyz link page -> vitore thaka supported mirror (Vidara/Streamtape/Dood) resolve."""
+    page = requests.get(url, headers=_UA, timeout=30).text
+    links = [l.strip() for l in re.findall(r'href="(https?://[^"]+)"', page)]
+    # real name: megaup/multiup link-e file name thake
+    name = None
+    for link in links:
+        m = re.search(r'/([^/]+\.(?:mp4|mkv|webm))$', urlparse(link).path, re.I)
+        if m:
+            name = unquote(m.group(1)); break
+    for link in links:
+        host = urlparse(link).netloc.lower()
+        try:
+            if "vidara" in host:
+                r = resolve_vidara(link)
+            elif any(h in host for h in _STREAMTAPE_HOSTS):
+                r = resolve_streamtape(link)
+            elif any(h in host for h in _DOOD_HOSTS):
+                r = resolve_doodstream(link)
+            else:
+                continue
+        except Exception:
+            continue
+        if r:
+            stream, title, referer = r
+            return stream, name or title, referer
+    return None
+
+
+def resolve_jalsha(url):
+    """jalshamoviez server/file page -> Server 1 direct mp4 + real name."""
+    m = re.search(r'/(?:server|file|download)/(\d+)', url)
+    if not m:
+        return None
+    fid = m.group(1)
+    sess = requests.Session()
+    sess.headers.update(_UA)
+    page = sess.get(url, timeout=30).text
+    tm = re.search(r'<title>([^<]+)</title>', page)
+    name = tm.group(1).strip() if tm else None
+    host = urlparse(url).netloc
+    dl = f"https://{host}/download/{fid}/server_1"
+    r = sess.get(dl, headers={"Referer": url}, stream=True, timeout=60)
+    final = r.url
+    ok = "video" in r.headers.get("Content-Type", "")
+    r.close()
+    if not ok:
+        return None
+    return final, name, url
+
+
+def resolve_uplinks(url):
+    """uplinks24 view page -> Unlock POST -> vitore supported mirror resolve."""
+    sess = requests.Session()
+    sess.headers.update(_UA)
+    page = sess.get(url, timeout=30).text
+    m = re.search(r'name="(_csrf_token_[^"]+)" value="([^"]+)"', page)
+    if m:
+        page = sess.post(url, data={m.group(1): m.group(2)},
+                         headers={"Referer": url}, timeout=30).text
+    links = [l.strip() for l in re.findall(r'href="(https?://[^"]+)"', page)]
+    name = None
+    for link in links:
+        fm = re.search(r'/([^/]+\.(?:mp4|mkv|webm))$', urlparse(link).path, re.I)
+        if fm:
+            name = unquote(fm.group(1)); break
+    for link in links:
+        host = urlparse(link).netloc.lower()
+        try:
+            if "vidara" in host:
+                r = resolve_vidara(link)
+            elif any(h in host for h in _STREAMTAPE_HOSTS):
+                r = resolve_streamtape(link)
+            elif any(h in host for h in _DOOD_HOSTS):
+                r = resolve_doodstream(link)
+            else:
+                continue
+        except Exception:
+            continue
+        if r:
+            stream, title, referer = r
+            return stream, name or title, referer
+    return None
+
+
+def resolve_gdxshare(url):
+    """gdxshare file page -> R2 mirror -> Turbo Download direct file + real name."""
+    sess = requests.Session()
+    sess.headers.update(_UA)
+    page = sess.get(url, timeout=30).text
+    tm = re.search(r'<title>([^<]+)</title>', page)
+    name = re.sub(r'\s*\|.*$', '', tm.group(1)).strip() if tm else None
+    m = re.search(r'href="(https://[^"]+/file/r2/[^"]+)"', page)
+    if not m:
+        return None
+    r2page = sess.get(m.group(1), headers={"Referer": url}, timeout=30).text
+    dm = re.search(r'href="(https://[^"]+/download\?[^"]+)"', r2page)
+    if not dm:
+        return None
+    r = sess.get(dm.group(1), headers={"Referer": m.group(1)}, stream=True, timeout=60)
+    final = r.url
+    ok = "video" in r.headers.get("Content-Type", "") or "octet" in r.headers.get("Content-Type", "")
+    r.close()
+    if not ok:
+        return None
+    return final, name, url
+
+def resolve_techzed(url):
+    """techzed view page -> vitore thaka gdxshare mirror resolve."""
+    page = requests.get(url, headers=_UA, timeout=30).text
+    links = [l.strip() for l in re.findall(r'href="(https?://[^"]+)"', page)]
+    links += [l.strip() for l in re.findall(r'(https?://[^\s<"]+)', re.sub(r'<[^>]+>', ' ', page))]
+    for link in links:
+        if "gdxshare" in urlparse(link).netloc.lower():
+            try:
+                r = resolve_gdxshare(link)
+            except Exception:
+                continue
+            if r:
+                return r
+    return None
+
+
+def resolve_kvs(url):
+    """KVS player page (xozilla type): video_url/video_alt_url theke 720p ba tar niche best."""
+    page = requests.get(url, headers=_UA, timeout=30).text
+    opts = []
+    for key in ("video_url", "video_alt_url", "video_alt_url2", "video_alt_url3"):
+        m = re.search(key + r":\s*'([^']+)'", page)
+        tm = re.search(key + r"_text:\s*'(\d+)p", page)
+        if m:
+            opts.append((int(tm.group(1)) if tm else 0, m.group(1).replace("&amp;", "&")))
+    if not opts:
+        return None
+    under = [o for o in opts if o[0] <= 720]
+    quality, stream = max(under or opts)
+    tm = re.search(r'<title>([^<]+)</title>', page)
+    name = re.sub(r'\s*/\s*\S+\.(?:com|net|org)\s*$', '', tm.group(1)).strip() if tm else None
+    return stream, name, url
 
 def resolve_generic_page(url):
     """Jekono video page: HTML theke og:video / video src / mp4 / m3u8
@@ -243,7 +407,30 @@ def resolve_generic_page(url):
     page = requests.get(url, headers=headers, timeout=30).text
     m = re.search(r'<title>([^<]+)</title>', page)
     title = m.group(1).strip() if m else "video"
-    title = re.sub(r'\s*[-|]\s*[^\-|]{2,40}$', '', title).strip() or "video"
+    # Pipe-er por site name thake, dash-er por asol title-o thakte pare —
+    # dash suffix sudhu tokhoni kata hobe jokhon seta site name mone hoy
+    title = re.sub(r'\s*\|\s*[^|]{2,40}$', '', title).strip() or "video"
+    dm = re.search(r'\s*-\s*([^-]{2,40})$', title)
+    if dm and ('.' in dm.group(1) or len(dm.group(1).split()) <= 2):
+        title = title[:dm.start()].strip() or title
+    title = re.sub(r'\s+\S+\.(?:com|net|org|xyz|top|in|mobi)$', '', title, flags=re.I).strip() or title
+    # Page-e Vidara/Streamtape/Dood embed thakle seta resolve koro
+    for embed in re.findall(r'<iframe[^>]+src="([^"]+)"', page):
+        ehost = urlparse(embed).netloc.lower()
+        try:
+            if "vidara" in ehost:
+                r = resolve_vidara(embed)
+            elif any(h in ehost for h in _STREAMTAPE_HOSTS):
+                r = resolve_streamtape(embed)
+            elif any(h in ehost for h in _DOOD_HOSTS):
+                r = resolve_doodstream(embed)
+            else:
+                continue
+        except Exception:
+            continue
+        if r:
+            stream, etitle, ereferer = r
+            return stream, title if title != "video" else etitle, ereferer
     patterns = [
         r'property="og:video(?::url)?" content="([^"]+)"',
         r'<video[^>]+src="([^"]+)"',
@@ -278,12 +465,13 @@ def _is_real_media(path):
 def download_stream(url, out_path, referer=None, job_id=None, name=''):
     # Age yt-dlp + browser impersonation diye try (Cloudflare/referer check
     # bypass-e kaj kore), fail korle direct requests.
-    cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
-           "--impersonate", "chrome", "-o", out_path, url]
-    if referer:
-        cmd += ["--add-header", f"Referer:{referer}"]
-    if _run_ytdlp(cmd, job_id, name) == 0 and _is_real_media(out_path):
-        return out_path
+    if not re.search(r'\.(aspx|php)(\?|$)', url, re.I):
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
+               "--impersonate", "chrome", "-o", out_path, url]
+        if referer:
+            cmd += ["--add-header", f"Referer:{referer}"]
+        if _run_ytdlp(cmd, job_id, name) == 0 and _is_real_media(out_path):
+            return out_path
     # Kichu host (filebin) browser UA-te HTML verification page dey,
     # curl UA-te asol file dey — tai 2 rokom UA diye try.
     for ua in ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
@@ -364,17 +552,115 @@ def download(url, custom_name, job_id=None):
         if resolved:
             url, title, referer = resolved
             direct = True
+    if "xdl." in host:
+        resolved = resolve_xdl(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "howblogs." in host:
+        resolved = resolve_howblogs(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "jalshamoviez" in host:
+        resolved = resolve_jalsha(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "uplinks" in host:
+        resolved = resolve_uplinks(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "gdxshare" in host:
+        resolved = resolve_gdxshare(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "xozilla" in host:
+        resolved = resolve_kvs(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "techzed" in host:
+        resolved = resolve_techzed(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if re.search(r'\.(aspx|php)(\?|$)', url, re.I):
+        try:
+            with requests.get(url, headers=_UA, stream=True, timeout=30) as r:
+                disp = r.headers.get("Content-Disposition", "")
+                fm = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', disp)
+                if fm and not title:
+                    title = unquote(fm.group(1)).strip()
+                if "video" in r.headers.get("Content-Type", "") or fm:
+                    direct = True
+        except Exception:
+            pass
+    ytdlp_format = None
+    if "noodlemagazine" in host:
+        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+    if "noodlemagazine" in host and not title:
+        try:
+            title = _page_title(requests.get(url, headers=_UA, timeout=30).text)
+        except Exception:
+            pass
+    xhamster_urls = None
+    if re.search(r'(xhamster\d*\.|xhms\.pro|xhday\.com|xhvid\.com)', host):
+        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        path = urlparse(url).path
+        xhamster_urls = [f"https://{m}{path}" for m in
+                         ("xhamster.desi", "xhms.pro", "xhvid.com",
+                          "xhamster.com", "xhamster.one", "xhday.com")]
+        if url not in xhamster_urls:
+            xhamster_urls.insert(0, url)
+        if not title:
+            for mirror in xhamster_urls:
+                try:
+                    t = _page_title(requests.get(mirror, headers=_UA, timeout=20).text)
+                    if t and t != "video":
+                        title = t; break
+                except Exception:
+                    continue
+        if not title:
+            slug = re.sub(r'-[A-Za-z0-9]{6,}$', '', os.path.basename(path))
+            title = slug.replace("-", " ").strip().title() or None
+    if "neporn" in host:
+        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        if not title:
+            try:
+                t = _page_title(requests.get(url, headers=_UA, timeout=30).text)
+                title = re.sub(r'^Video,\s*', '', t).strip() or t
+            except Exception:
+                pass
+    if "wowxxx" in host:
+        ytdlp_format = "bv*[height<=720]+ba/b[height<=720]/b"
+        try:
+            page = requests.get(url, headers=_UA, timeout=30).text
+            tm = re.search(r'<title>([^<]+)</title>', page)
+            if tm and not title:
+                title = re.sub(r'\s*\|.*$', '', tm.group(1)).strip()
+        except Exception:
+            pass
     name = safe_name(custom_name or title or os.path.basename(urlparse(url).path) or "video")
     out_path = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex[:8] + "-" + name)
     if direct or re.search(r'\.(mp4|mkv|webm|mp3|zip)(\?|$)', url, re.I):
         download_stream(url, out_path, referer, job_id, name)
     else:
-        cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
-               "--impersonate", "chrome", "-o", out_path, url]
-        rc = _run_ytdlp(cmd, job_id, name)
-        if rc != 0:
+        rc = 1
+        for try_url in (xhamster_urls or [url]):
+            cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
+                   "--impersonate", "chrome", "-o", out_path, try_url]
+            if ytdlp_format:
+                cmd[3:3] = ["-f", ytdlp_format]
+            rc = _run_ytdlp(cmd, job_id, name)
+            if rc == 0:
+                break
             cmd.remove("--impersonate"); cmd.remove("chrome")
             rc = _run_ytdlp(cmd, job_id, name)
+            if rc == 0:
+                break
         if rc != 0:
             # yt-dlp fail korle page scrape kore stream ber korar try
             resolved = resolve_generic_page(url)
