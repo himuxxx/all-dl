@@ -1,5 +1,5 @@
 import os, re, uuid, threading, subprocess, sys, json, time, random, string
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, urljoin
 import requests
 from flask import Flask, request, jsonify, render_template_string
 
@@ -221,6 +221,20 @@ def resolve_vidara(url):
         return data["streaming_url"], data.get("title") or "video", url
     return None
 
+
+def resolve_brazz(url):
+    """brazz.org page -> iframe player -> relative m3u8 stream."""
+    page = requests.get(url, headers=_UA, timeout=30).text
+    m = re.search(r'<iframe[^>]+src="([^"]+)"', page)
+    if not m:
+        return None
+    player_url = m.group(1).replace("&amp;", "&")
+    player = requests.get(player_url, headers={**_UA, "Referer": url}, timeout=30).text
+    sm = re.search(r'src:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', player)
+    if not sm:
+        return None
+    return urljoin(player_url, sm.group(1)), _page_title(page), player_url
+
 def resolve_generic_page(url):
     """Jekono video page: HTML theke og:video / video src / mp4 / m3u8
     source ber kore, referer shoho download-er jonno."""
@@ -341,6 +355,11 @@ def download(url, custom_name, job_id=None):
             direct = True
     if "vidara" in host:
         resolved = resolve_vidara(url)
+        if resolved:
+            url, title, referer = resolved
+            direct = True
+    if "brazz." in host:
+        resolved = resolve_brazz(url)
         if resolved:
             url, title, referer = resolved
             direct = True
